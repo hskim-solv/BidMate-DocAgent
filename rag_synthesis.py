@@ -8,9 +8,9 @@ and ``answer_text`` while leaving ``status``, ``claims``,
 the ADR 0003 ``schema_version: 2`` contract is preserved by
 construction.
 
-A synthesized response is only accepted if every chunk_id the LLM
-references resolves into the evidence list. On any guard failure the
-caller falls back to ``rag_core.render_answer_text``.
+A synthesized response must reference evidence IDs. Rewritten comparisons
+must also preserve each target, claim and inline source as a unit. On guard
+failure the caller falls back to ``rag_core.render_answer_text``.
 
 Backends (``BIDMATE_SYNTHESIS_BACKEND``):
 
@@ -246,7 +246,11 @@ def synthesize_answer(
         meta["completion_text"] = payload.get("completion_text")
 
     summary = str(payload.get("summary") or "").strip()
-    used_chunk_ids = [str(cid) for cid in (payload.get("used_chunk_ids") or [])]
+    declared = payload.get("used_chunk_ids", [])
+    if not isinstance(declared, list) or not all(isinstance(cid, str) for cid in declared):
+        meta.update(fell_back=True, fallback_reason="invalid_used_chunk_ids")
+        return None, meta
+    used_chunk_ids = declared
     if not summary:
         meta["fell_back"] = True
         meta["fallback_reason"] = "empty_summary"
@@ -264,6 +268,11 @@ def synthesize_answer(
         if out_of_claim:
             meta["fell_back"] = True
             meta["fallback_reason"] = "chunks_outside_claims:" + ",".join(out_of_claim[:3])
+            return None, meta
+
+    if analysis.get("query_type") == "comparison" or answer.get("query_type") == "comparison":
+        if not _comparison_matches(summary, used_chunk_ids, answer, evidence):
+            meta.update(fell_back=True, fallback_reason="comparison_citation_mismatch")
             return None, meta
 
     updated = dict(answer)
@@ -284,6 +293,68 @@ def synthesize_answer(
     )
     meta["used_chunk_ids"] = used_chunk_ids
     return updated, meta
+
+
+def _comparison_matches(
+    summary: str,
+    declared: list[str],
+    answer: dict[str, Any],
+    evidence: list[dict[str, Any]],
+) -> bool:
+    """Accept only complete, attributable clauses, in any order.
+
+    The deterministic renderer already prints citations on its bullet lines.
+    A rewrite must bind them inline. Ambiguous paraphrases and partial answers
+    keep the original wording, including its missing-target explanation.
+    """
+    if len(declared) != len(set(declared)):
+        return False
+    if summary == str(answer.get("summary") or "").strip():
+        return set(declared) == _claim_chunk_ids(answer)
+    if answer.get("status") != "supported":
+        return False
+
+    remaining: dict[str, tuple[str, str]] = {}
+    for claim in answer.get("claims") or []:
+        citations = claim.get("citations") or []
+        if len(citations) != 1:
+            return False
+        citation = citations[0]
+        cid = citation.get("chunk_id")
+        target = claim.get("target")
+        text = claim.get("claim")
+        sources = [item for item in evidence if item.get("chunk_id") == cid]
+        if (
+            not cid
+            or cid in remaining
+            or not target
+            or not text
+            or len(sources) != 1
+            or not citation.get("doc_id")
+            or sources[0].get("doc_id") != citation["doc_id"]
+            or sources[0].get("agency") != target
+        ):
+            return False
+        remaining[cid] = (target, text)
+    if set(declared) != set(remaining):
+        return False
+
+    # Consume the whole response. Checking the ID set alone accepts swapped
+    # sources, while matching only cited fragments misses an uncited tail.
+    rest = summary
+    while rest:
+        clause, _, suffix = rest.partition("[")
+        cid, close, rest = suffix.partition("]")
+        if not close or cid not in remaining:
+            return False
+        target, statement = remaining.pop(cid)
+        if clause.strip().removesuffix(".") not in {
+            f"{target}: {statement}".removesuffix("."),
+            f"{target}의 {statement}".removesuffix("."),
+        }:
+            return False
+        rest = rest.removeprefix(".").lstrip()
+    return not remaining
 
 
 def _claim_chunk_ids(answer: dict[str, Any]) -> set[str]:
@@ -357,6 +428,14 @@ def _build_user_prompt(
     answer: dict[str, Any],
     evidence: list[dict[str, Any]],
 ) -> str:
+    instruction = (
+        "For this comparison, copy each verified claim exactly once in the form "
+        "'target: claim [chunk_id]' without the bullet. Keep its own citation, "
+        "include all used_chunk_ids and add no other text. Call emit_summary."
+        if analysis.get("query_type") == "comparison"
+        else "Rewrite the summary in 2-4 natural Korean sentences. Cite by "
+        "[chunk_id]. Do not add facts beyond the claims. Call emit_summary."
+    )
     return (
         f"Query: {query}\n"
         f"Query type: {analysis.get('query_type') or 'unknown'}\n"
@@ -365,8 +444,7 @@ def _build_user_prompt(
         f"{_format_claims_for_prompt(answer)}\n\n"
         f"Evidence chunks (your only citation universe):\n"
         f"{_format_evidence_for_prompt(evidence)}\n\n"
-        "Rewrite the summary in 2-4 natural Korean sentences. Cite by "
-        "[chunk_id]. Do not add facts beyond the claims. Call emit_summary."
+        f"{instruction}"
     )
 
 
@@ -565,7 +643,7 @@ def _openai_compatible_completion(  # pragma: no cover - network
     usage = getattr(response, "usage", None)
     result: dict[str, Any] = {
         "summary": str(parsed.get("summary") or ""),
-        "used_chunk_ids": list(parsed.get("used_chunk_ids") or []),
+        "used_chunk_ids": parsed.get("used_chunk_ids", []),
         "model": model,
         "tokens_in": getattr(usage, "prompt_tokens", None) if usage else None,
         "tokens_out": getattr(usage, "completion_tokens", None) if usage else None,

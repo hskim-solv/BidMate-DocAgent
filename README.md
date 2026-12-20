@@ -3,6 +3,12 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![PR Eval Delta](https://github.com/hskim-solv/BidMate-DocAgent/actions/workflows/pr-eval.yml/badge.svg?branch=main)](https://github.com/hskim-solv/BidMate-DocAgent/actions/workflows/pr-eval.yml) [![codecov](https://codecov.io/gh/hskim-solv/BidMate-DocAgent/branch/main/graph/badge.svg)](https://codecov.io/gh/hskim-solv/BidMate-DocAgent) [![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](pyproject.toml) [![Engineering notes](https://img.shields.io/badge/engineering--notes-GitHub%20Pages-blue)](https://hskim-solv.github.io/BidMate-DocAgent/) [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hskim-solv/BidMate-DocAgent/blob/main/demo/bidmate_quickstart.ipynb) [![Open in HF Spaces](https://huggingface.co/datasets/huggingface/badges/resolve/main/open-in-hf-spaces-sm.svg)](https://huggingface.co/spaces/hskim-solv/bidmate-docagent) [![Live demo on HF Spaces](https://img.shields.io/badge/Live%20demo-HF%20Spaces-success)](https://huggingface.co/spaces/hskim-solv/bidmate-docagent)
 
+## 비교 답변의 출처를 직접 확인하기
+
+[두 기관의 인용을 바꿔 보는 실험](docs/comparison-public.md)에서 잘못된 재작성 30건은 원래 답으로 복구하고 정상 6건은 유지했다.
+별도 합성 질문 12쌍에서는 보류를 늘린 정책이 답할 수 있는 근거도 6건 놓쳤다. 기본 추출 정책을 유지한 이유와 재현 명령을 함께 공개한다.
+`python -m eval.comparison_transfer.paired.run` · [로컬에서 열 수 있는 HTML](docs/comparison-public.html)
+
 **Topics**: `rag` · `agentic-rag` · `korean-nlp` · `rfp` · `grounded-answer` · `evaluation-rigor` · `llm-ops`
 
 ![BidMate-DocAgent live demo (5s walkthrough — comparison query, extractive, no LLM)](docs/assets/demo.gif)

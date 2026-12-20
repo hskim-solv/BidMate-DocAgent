@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BidMate · 비교 답변의 출처와 보류 오류</title>
+<style>:root{--accent:#17577a;--size:10.5pt}
+
+@page {size:A4; margin:15mm 16mm}
+*{box-sizing:border-box}
+body{font:15px/1.55 'Noto Sans CJK KR',sans-serif;color:#172b40;word-break:keep-all;overflow-wrap:break-word;margin:32px auto;max-width:840px;padding:0 20px}
+header{font-weight:bold;letter-spacing:1.3px;border-top:5px solid var(--accent);padding:10px 0 0;font-size:12px;color:var(--accent)}
+header span{float:right;color:#586776;letter-spacing:.3px}
+h1{font-size:1.82em;line-height:1.28;letter-spacing:-1px;margin:12px 0 10px}
+h2{font-size:1.16em;line-height:1.32;color:var(--accent);margin:18px 0 6px}
+p{margin:8px 0}
+table{border-collapse:collapse;width:100%;font-size:.93em;margin:12px 0}
+th,td{padding:7px 9px;border-bottom:1px solid #c7d4de}
+th{background:#183549;color:white;text-align:left}
+tr:nth-child(even) td{background:#edf5f5}
+a{color:var(--accent);text-underline-offset:3px}
+pre{background:#eff3f6;padding:8px 10px;margin:8px 0;font: .90em 'DejaVu Sans Mono',monospace;white-space:pre-wrap}
+img{width:100%;height:auto;display:block}
+body>p:last-child{border-top:1px solid #aec0c7;margin-top:12px;padding-top:9px;color:#475764;font-size:.91em}
+@media print{body{font-size:var(--size);margin:0;padding:0;max-width:none}}
+@media screen and (max-width:620px){body{font-size:14px;margin:10px auto;padding:0 12px}h1{font-size:1.6em}th,td{padding:5px 4px}header span{float:none;display:block}}
+
+.table{overflow-x:auto}th{white-space:nowrap}td{min-width:4em}
+pre,code{overflow-wrap:anywhere;word-break:break-word}
+body{line-height:1.7}h2{margin-top:32px}th:first-child{min-width:110px}
+@media print{h2{break-after:avoid}.table{overflow:visible;break-inside:avoid}body{font-size:10pt}}
+</style></head><body><header>BidMate　/　비교 답변 검증<span>로컬 합성 실험</span></header>
+<h1 id="인용한-문서는-맞지만-기관이-바뀌었다">인용한 문서는 맞지만 기관이 바뀌었다</h1>
+<p>기관 A의 보관 기간은 17개월, B는 32개월이다. 요약에 A의 기간 옆에 B 출처를, B의 기간 옆에 A 출처를 붙여도 사용한 문서 목록은 똑같다. 이 오류를 찾는 검사와, 근거가 부족한 질문에 답할지 결정하는 실험을 분리했다.</p>
+<h2 id="1-요약-문장에-붙은-출처를-바꿔-본다">1. 요약 문장에 붙은 출처를 바꿔 본다</h2>
+<pre class="text"><code>정상  기관 A의 감사 기록 보관 기간은 17개월이다 [A::chunk-001].
+오류  기관 A의 감사 기록 보관 기간은 17개월이다 [B::chunk-001].</code></pre>
+<p><a href="../rag_synthesis.py">비교 요약 검사</a>는 대상 기관, 원래 주장, 문장 바로 뒤 인용을 한 묶음씩 소진한다. 문장 순서는 바뀌어도 된다. 기관과 문서가 어긋나거나, 빠진 주장 또는 덧붙인 문장이 있으면 검증 전 추출 답변을 유지한다. 원래 주장의 사실성은 이 검사보다 앞단의 책임이다.</p>
+<p><a href="../tests/test_comparison_citation_placement_regression.py">FastAPI 회귀 검사</a>에서 세 기관의 기간을 63일, 85일, 63일로 설정했다. 문장 순서 6가지와 인용 순서 6가지를 모두 조합해서 같은 값끼리 출처만 뒤집힌 경우까지 확인했다.</p>
+<div class="table" tabindex="0" role="region" aria-label="가로 스크롤 가능한 결과표"><table>
+<thead>
+<tr class="header">
+<th>합성 조합 36개</th>
+<th style="text-align: right;">기존 ID 집합 검사</th>
+<th style="text-align: right;">문장과 출처 대조</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>올바른 재작성 유지</td>
+<td style="text-align: right;">6/6</td>
+<td style="text-align: right;">6/6</td>
+</tr>
+<tr class="even">
+<td>잘못된 재작성을 원래 답변으로 복구</td>
+<td style="text-align: right;">0/30</td>
+<td style="text-align: right;">30/30</td>
+</tr>
+</tbody>
+</table></div>
+<p>모델은 로컬 대역으로 대체했다. Node.js 클라이언트는 실제 루프백 HTTP로 <code>/query</code>를 호출해 <code>answer.summary</code>와 <code>answer_text</code>가 함께 복구되는지 확인한다. <code>used_chunk_ids</code>가 문자열이나 객체로 전달될 때 배열로 바뀌던 어댑터도 고쳤다. <strong>비용이 있다.</strong> 사실이 맞아도 “기관 A 보관 기간 17개월”처럼 짧게 바꾼 문장은 원래 문장으로 돌아간다.</p>
+<h2 id="2-보류가-많아지면-무엇을-잃는가">2. 보류가 많아지면 무엇을 잃는가</h2>
+<p><a href="comparison-check/metrics.md">첫 12문항</a>에서 엄격한 정책은 3개였던 정답을 11개로 늘렸다. 같은 정책을 고정한 뒤 <a href="comparison-check/blind-metrics.md">별도 작성 8문항</a>에서 정답은 3개에서 1개로 줄었다. 답할 수 있던 기관 11개를 모두 거절했다. 이 두 세트는 이후 개발용으로만 사용했다.</p>
+<p>다음 <a href="comparison-transfer/metrics.md">16문항</a>에서 대상과 숫자를 연결하는 정책은 기본과 같은 5개를 맞혔지만, 근거 일치는 15/21에서 5/21로 줄었다. 이후 이 실패를 참고한 정책은 <a href="../eval/comparison_transfer/paired/inputs.json">새 질문 12쌍</a>에서 따로 비교했다. 두 문서 중 하나의 문장 하나만 바꿔 그 기관의 답변 가능 여부를 뒤집었다. 고정된 다른 기관의 답도 유지해야 한다.</p>
+<div class="table" tabindex="0" role="region" aria-label="가로 스크롤 가능한 결과표"><table>
+<thead>
+<tr class="header">
+<th>마지막 24문항</th>
+<th style="text-align: right;">문항 정답</th>
+<th style="text-align: right;">두 질문 모두 정답</th>
+<th style="text-align: right;">근거 일치</th>
+<th style="text-align: right;">보류 위반</th>
+<th style="text-align: right;">과잉 거절</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>기본 추출</td>
+<td style="text-align: right;">5/24</td>
+<td style="text-align: right;">0/12</td>
+<td style="text-align: right;">23/28</td>
+<td style="text-align: right;">20/20</td>
+<td style="text-align: right;">0/28</td>
+</tr>
+<tr class="even">
+<td>대상과 값 연결</td>
+<td style="text-align: right;">12/24</td>
+<td style="text-align: right;">4/12</td>
+<td style="text-align: right;">14/28</td>
+<td style="text-align: right;">0/20</td>
+<td style="text-align: right;">14/28</td>
+</tr>
+<tr class="odd">
+<td>위험 표현 추가 검사</td>
+<td style="text-align: right;">14/24</td>
+<td style="text-align: right;">5/12</td>
+<td style="text-align: right;">17/28</td>
+<td style="text-align: right;">0/20</td>
+<td style="text-align: right;">11/28</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>기본 정책은 유지했다.</strong> 세 방식 모두 두 문서를 24/24 검색했다. 마지막 방식은 보류 위반을 없앴지만 기존에 근거가 맞았던 6개를 놓쳤다. 예를 들어 <code>k02a</code>에서 확정 총액 6,800만원과 그중 임차비 900만원이 함께 나오자 총액도 거절했다. 전부 보류하면 4/24, 두 질문을 모두 맞힌 쌍은 0/12다.</p>
+<p>문항 정답은 상태와 두 기관의 답이 모두 맞았을 때다. 근거 일치는 답변 가능한 기관 28개 중 지정된 절과 인용이 맞은 수다. 보류 위반은 보류 대상 20개 중 주장을 만든 수이며, 숫자를 확답한 경우만 세면 기본 방식은 7/20이다. <a href="comparison-transfer/paired-metrics.md">전체 표</a>와 <a href="../eval/comparison_transfer/paired/protocol.md">사전 기준</a>을 함께 읽는다.</p>
+<h2 id="3-직접-재현하기">3. 직접 재현하기</h2>
+<p>Python 3.12와 Node.js 18 이상이 설치된 환경에서 저장소 루트 기준으로 실행한다. Python 의존성 설치 후에는 모델 키와 외부 요청이 필요 없다.</p>
+<pre class="bash"><code>python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -qs tests/test_comparison_citation_placement_regression.py
+python -m eval.comparison_check.run
+python -m eval.comparison_transfer.run
+python -m eval.comparison_transfer.paired.run</code></pre>
+<p>요약 검사는 <code>correct kept 6/6, wrong replaced 30/30</code>을 출력한다. 마지막 실행에서 <code>passes_binding_gate</code>는 참이고 <code>passes_base_gate</code>는 거짓이다. 즉 직전 후보보다 개선됐지만 기본 방식을 바꿀 조건은 충족하지 못했다.</p>
+<p>모든 문서는 합성이다. 별도 AI 작성자는 이전 코드나 점수를 보지 않고 새 문항을 만들었다. 예측 프로세스는 질문과 문서만 받고, 부모 프로세스가 <a href="../eval/comparison_transfer/paired/gold.json">정답</a>을 읽어 채점한다. 주 비교는 하이브리드 검색 상위 4개, 문서 균형 사용, 검증과 재시도 중지 조건이다. 실행 때 재계산한 예측·채점 결과의 <a href="../eval/comparison_check/published.sha256">지문</a>과 요약표를 대조한다. 결과를 읽은 문항의 재실행은 회귀 확인이다. 사람의 독립 검토, 실제 문서 정확도, 실서비스 성능은 검증하지 않았다.</p>
+</body></html>

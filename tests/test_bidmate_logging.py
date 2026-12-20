@@ -35,6 +35,14 @@ def _reset_logger(monkeypatch: pytest.MonkeyPatch) -> None:
         delattr(root, "_bidmate_configured")
 
 
+def _application_handler(root: logging.Logger) -> logging.Handler:
+    """The test runner may attach capture handlers before get_logger runs."""
+    formatters = (bidmate_logging._JsonFormatter, bidmate_logging._TextFormatter)
+    handlers = [h for h in root.handlers if isinstance(h.formatter, formatters)]
+    assert len(handlers) == 1
+    return handlers[0]
+
+
 def _capture(_logger: logging.Logger) -> io.StringIO:
     """Attach an extra StreamHandler on the bidmate root for capture.
 
@@ -45,7 +53,7 @@ def _capture(_logger: logging.Logger) -> io.StringIO:
     root = logging.getLogger(bidmate_logging.LOGGER_ROOT)
     buf = io.StringIO()
     handler = logging.StreamHandler(buf)
-    handler.setFormatter(root.handlers[0].formatter)
+    handler.setFormatter(_application_handler(root).formatter)
     root.addHandler(handler)
     return buf
 
@@ -112,12 +120,14 @@ def test_invalid_level_falls_back_to_info(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_get_logger_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(bidmate_logging.ENV_FORMAT, "json")
+    root = logging.getLogger(bidmate_logging.LOGGER_ROOT)
+    existing = tuple(root.handlers)
     first = bidmate_logging.get_logger("rag_core")
+    expected = (*existing, _application_handler(root))
+    assert tuple(root.handlers) == expected
     second = bidmate_logging.get_logger("rag_core")
     assert first is second
-    root = logging.getLogger(bidmate_logging.LOGGER_ROOT)
-    # Only the initial handler — re-calling get_logger does not stack handlers.
-    assert len(root.handlers) == 1
+    assert tuple(root.handlers) == expected
 
 
 def test_non_json_serializable_field_is_repr(monkeypatch: pytest.MonkeyPatch) -> None:

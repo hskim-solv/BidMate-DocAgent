@@ -44,3 +44,6 @@ pytest-split>=0.10
 # that mature the example-based tests/test_*_regression.py guards into a
 # property layer. Dev-only: not imported by the production pipeline.
 hypothesis>=6.0
+
+# Required to collect the public document-extraction tests.
+beautifulsoup4>=4.12,<5

@@ -90,6 +90,7 @@ PR이 생기면 각 task에 링크를 추가한다. 예제 task는 `tasks/exampl
 | 77 | `T-2026-0077` | `backlog` | Maintainer -> CI Reviewer -> Reviewer | issue #1800; **due 2026-06-09** — ui-smoke(#1799) nightly 표본으로 required status check 승격 판단. durable cron 이 cmux 미지원 → 이 queue 행이 리마인드 앵커(다음 세션 표면화). flaky 0 + nightly ≥5회면 승격 제안, 실패 있으면 run 로그 분석 + 추가 관찰. |
 | 78 | `T-2026-0078` | `backlog` | Architect -> Planner -> Implementer -> Deep Reviewer -> Reviewer | agent-loop `expanded-eight` 토폴로지의 single write-lease Implementer 병목 재조정 **탐색**. 8역할 중 Implementer 만 `write_lease_owner=true`(나머지 7 read-only) → 구현 직렬화가 throughput 제약. 설계 미확정(현행 유지 / Implementer ×M + shared reviewer pool / 역할 축소) → architect 옵션 비교 + 순차단계 분석 + ADR(load-bearing; ADR 0080 single-writer 제약과 충돌 분석) 선행 필요. `ready` 아님 = 자동 루프가 섣불리 구현 못 하게. 진단 출처: 2026-06-03 세션. 시각화: `scripts/render_agent_loop_board.py` 토폴로지 맵. |
 | 79 | `T-2026-0079` | `done` | Planner -> Implementer -> Benchmark Auditor -> Privacy Auditor -> Reviewer | issue #1844/#1969/#2374 CLOSED; `agent-evals/` operator-skill eval thin slice **완료** (2026-06-04). 3-PR stack 전부 머지: PR1 #1964 (ADR 0100+scaffold) → PR2 #2343 (core+content scanner+playbook v0/v1+3-task synthetic smoke) → PR3 #2411 (full runner `git worktree add --detach` ≥3 seed + cross-family oracle `reviewer_family != candidate_family` fail-closed + holdout v0-vs-v1 byte-identical smoke aggregate). cross-family 리뷰 round2 #2446(6 fix)+round3 #2455(2 real+live fix, 1 latent defer, 1 contrived decline) → real 발견 3→6→2 점감 = live 표면 수렴(thesis 자기증명). 비 load-bearing. 실제 mining(#1336–1820)+external-reviewer payload egress(public-attestation-only) = deferred axis (thin slice 밖). detail: `## T-2026-0079`. |
+| 80 | `T-2026-0082` | `review` | Implementer -> Evaluator -> Reviewer | Branch-only [comparison validation](../docs/plans/comparison-validation.md) with synthetic replays and fallback checks. |
 
 ## Examples
 
@@ -5852,3 +5853,9 @@ git diff --check
 - Updated tests for the runner and validator.
 - Decision: reviewer artifacts are now self-describing by hash without exposing
   raw query text.
+
+## T-2026-0082 — Comparison validation
+
+- Status — review on `portfolio/e-comparison-validation`
+- [Scope and handoff](../docs/plans/comparison-validation.md) · [Synthetic results and commands](../docs/comparison-public.md)
+- Local tests and three replay commands checked. No default selection policy change. No issue or PR.

@@ -1,0 +1,3 @@
+Independent AI author, no prior fixtures/code/results seen, not human-reviewed. Same comparison prompt. Frozen inference hashes below. Evaluate the full extractive sentence, permitting corrections or multiple quantities when the complete gold sentence explicitly contains the expected value. Do not pool with first set. Flag every null-side claim. Numeric false confirmations exclude pending requests, rejected proposals, review and bounds. No tuning.
+dd81ac95251dffa1156fa382c362204f7d658ec5801405fe69aa38c12aaec907  rag_comparison_check.py
+d67c6d1556afde4604bb06b631555a5335709346875d8b1f3242a286a722997b  eval/comparison_check/predict.py
