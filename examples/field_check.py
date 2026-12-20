@@ -27,6 +27,51 @@ def compare(facts, issuers, fields):
     return answers
 
 
+def compare_revisions(rows, issuers, fields):
+    """Compare confirmed leaves and return (answers, history, pending source IDs).
+
+    Rows extend compare's four columns with (replaces, confirmed). The caller
+    supplies complete, authorized chains and independently verified decisions.
+    Reject broken chains rather than interpreting an incomplete search as final.
+    """
+    history = defaultdict(dict)
+    for org, field, value, source, parent, confirmed in rows:
+        if not isinstance(source, str) or not source.strip() or value is None:
+            raise ValueError("A revision requires a source and a value")
+        if not isinstance(confirmed, bool) or (parent is not None and not isinstance(parent, str)):
+            raise ValueError("Invalid revision metadata")
+        versions = history[org, field]
+        record = (value, parent, confirmed)
+        if versions.setdefault(source, record) != record:
+            raise ValueError("Inconsistent revision ID within a field")
+
+    active = []
+    pending = {}
+    for key, versions in history.items():
+        replaced = set()
+        checked = set()
+        for source, (_, parent, confirmed) in versions.items():
+            path = set()
+            cursor = source
+            while cursor is not None and cursor not in checked:
+                if cursor in path:
+                    raise ValueError("Cyclic revision chain")
+                path.add(cursor)
+                cursor = versions[cursor][1]
+                if cursor is not None and (cursor not in versions or not versions[cursor][2]):
+                    raise ValueError("Missing or unconfirmed predecessor in this field")
+            checked.update(path)
+            if confirmed and parent is not None:
+                replaced.add(parent)
+
+        pending[key] = tuple(sorted(s for s, (_, _, ok) in versions.items() if not ok))
+        for source, (value, _, confirmed) in versions.items():
+            if confirmed and source not in replaced:
+                active.append((*key, value, source))
+
+    return compare(active, issuers, fields), dict(history), pending
+
+
 if __name__ == "__main__":
     rows = [("A", "days", 90, "a1"), ("A", "days", 60, "a2"),
             ("B", "training_days", 30, "b0"), ("A", "budget", 0, "a3"),
