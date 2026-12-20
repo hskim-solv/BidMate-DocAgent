@@ -2,6 +2,7 @@
 
 Run python field_check.py. Inputs are already normalized, authorized facts:
 (issuer, field, value, citation). Never compare across issuers or unrelated fields.
+Citations must be nonblank strings. Their original IDs are preserved.
 No NLP, retrieval, or document parsing is evaluated. AI-assisted exercise.
 """
 from collections import defaultdict
@@ -11,7 +12,7 @@ from itertools import permutations
 def compare(facts, issuers, fields):
     index = defaultdict(lambda: defaultdict(set))
     for org, field, value, source in facts:
-        if source and value is not None:
+        if isinstance(source, str) and source.strip() and value is not None:
             index[org, field][value].add(source)
     answers = {}
     for org in issuers:
@@ -38,6 +39,13 @@ if __name__ == "__main__":
         if compare(ordering, "AB", ("days", "budget")) != expected:
             raise RuntimeError(ordering)
     print(f"{i} permutations of one synthetic case passed")
+    # An empty citation must neither supply an answer nor contradict a cited one.
+    for blank in (" ", "\t\n", "\u3000", None, 1):
+        uncited = [("B", "days", 30, blank), ("A", "budget", 10, blank)]
+        if compare(rows + uncited, "AB", ("days", "budget")) != expected:
+            raise RuntimeError(f"Uncited facts changed the comparison: {blank!r}")
+    print("Blank citations left the missing period and cited zero budget intact")
+
     extra = rows + [("B", "days", 30, "b1"), ("B", "days", 30, "b3")]
     expected["B", "days"] = ("supported", 30, ("b1", "b3"))
     if compare(extra, "AB", ("days", "budget")) != expected:
