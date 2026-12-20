@@ -8,7 +8,7 @@ the router in ``rag_core.run_rag_query`` calls
 
 Graph shape::
 
-    START → analyze → [react_loop | retrieve_loop | end] → build_answer → END
+    START → analyze → [react_loop | end] → build_answer → END
 
 * ``analyze`` — same node as ``rag_graph_agentic_full`` (calls
   ``rag_core._phase_analyze``).
@@ -16,16 +16,13 @@ Graph shape::
   verifier cycle until evidence is grounded or the ADR 0041 budget cap
   is reached, then mutates ``ctx.evidence`` / ``ctx.plan`` so
   ``build_answer`` can read them.
-* ``retrieve_loop`` — re-used from ``rag_graph_agentic_full`` as fallback
-  when ``BIDMATE_PLANNER_BACKEND=static`` with ``analyze`` early-exit.
 * ``build_answer`` — same node as ``rag_graph_agentic_full``.
 
 Budget cap (ADR 0041):
   ``max_iterations`` (env ``BIDMATE_PLANNER_MAX_ITERATIONS``, default 5),
   ``max_latency_ms`` (env ``BIDMATE_PLANNER_MAX_LATENCY_MS``, default 8000).
-  When the cap is reached the loop sets ``ctx.evidence`` to whatever was
-  retrieved and ``build_answer`` emits ``status: insufficient`` via the
-  existing ADR 0003 abstention path.
+  When the cap is reached without verification, the loop keeps the
+  retrieved IDs in diagnostics and withholds unverified evidence.
 
 LangGraph is an opt-in dependency (``requirements-graph.txt``).
 ``BIDMATE_ORCHESTRATOR`` does not need to be set for ``agent_react`` —
@@ -99,6 +96,8 @@ def _react_loop_node(state: ReactState) -> ReactState:
         execute_retrieve_evidence,
         execute_verify_grounding,
     )
+    from rag_answer import select_supporting_evidence
+    from rag_core import _retrieved_chunk_diagnostics
     from rag_verifier import verification_topics
 
     ctx = state["ctx"]
@@ -114,6 +113,8 @@ def _react_loop_node(state: ReactState) -> ReactState:
     # Build preset_kwargs from ctx so StaticPlanner / LLMPlanner produce
     # a plan consistent with the preset configuration.
     preset_kwargs: dict[str, Any] = {
+        "top_k": ctx.top_k,
+        "comparison_balance": ctx.resolved_comparison_balance,
         "rerank": ctx.rerank,
         "metadata_first": ctx.metadata_first,
         "verifier_retry": ctx.verifier_retry,
@@ -133,6 +134,8 @@ def _react_loop_node(state: ReactState) -> ReactState:
     topics = verification_topics(analysis)
     evidence: list[dict[str, Any]] = []
     last_plan: dict[str, Any] = {}
+    verified = False
+    reasons = ["not_verified"]
 
     for iteration in range(max_iterations):
         elapsed_ms = (time.perf_counter() - loop_started) * 1000.0
@@ -171,62 +174,75 @@ def _react_loop_node(state: ReactState) -> ReactState:
                 tool_input,
                 index=ctx.index,
                 analysis=analysis,
+                query=ctx.retrieval_query,
                 plan_kwargs=preset_kwargs,
             )
             new_chunks = tool_result.get("chunks") or []
             evidence = new_chunks  # replace (not extend) for clean grounding
-            last_plan = tool_input.get("args", tool_input)
+            last_plan = tool_result.get("plan", {})
+            chunk_ids = [chunk["chunk_id"] for chunk in evidence]
             attempt["result"] = {
                 "chunk_count": len(new_chunks),
+                "evidence_ids": chunk_ids,
                 "meta": tool_result.get("meta", {}),
             }
-
+            attempt["stage"] = last_plan.get("filter_stage")
+            attempt["top_k"] = last_plan.get("top_k")
+            ctx.retrieved_chunk_ids = chunk_ids
+            ctx.retrieved_chunks = _retrieved_chunk_diagnostics(evidence)
+            # The deterministic planner always chooses retrieval. Verify its
+            # result locally once instead of requesting the same plan again.
+            if planner_meta["backend"] not in {"static", "anthropic_fallback"}:
+                history.append(attempt)
+                continue
+            verification_input = {"evidence_ids": chunk_ids}
+        elif tool == "verify_grounding":
+            verification_input = tool_input
         elif tool == "expand_query_hyde":
             tool_result = execute_expand_query_hyde(tool_input, plan=last_plan)
-            expanded_query = tool_result.get("expanded_query", ctx.retrieval_query)
-            ctx.retrieval_query = expanded_query
-            attempt["result"] = {
-                "expanded_query": expanded_query,
-                "meta": tool_result.get("meta", {}),
-            }
-
-        elif tool == "verify_grounding":
-            chunk_ids = [str(c.get("chunk_id", "")) for c in evidence]
-            tool_result = execute_verify_grounding(
-                {"evidence_ids": chunk_ids},
-                query=ctx.query,
-                topics=topics,
-                evidence_pool=evidence,
-                plan=last_plan,
-            )
+            ctx.retrieval_query = tool_result.get("expanded_query", ctx.retrieval_query)
             attempt["result"] = tool_result
-            if tool_result.get("verdict") == "grounded":
-                history.append(attempt)
-                break  # Grounded — exit loop
-            else:
-                # Self-correction: inject verifier feedback so LLMPlanner
-                # can adjust retrieval in the next planning turn (PR-D, #679).
-                from rag_verifier import format_verifier_feedback
-
-                attempt["feedback_message"] = format_verifier_feedback(
-                    reasons=tool_result.get("reasons", []),
-                    evidence=evidence,
-                )
-
+            history.append(attempt)
+            continue
         elif tool == "abstain":
             execute_abstain(tool_input)
             attempt["result"] = {"reason": tool_input.get("reason", "agent_abstain")}
             history.append(attempt)
-            evidence = []
+            reasons = ["agent_abstain"]
+            break
+        else:
+            attempt["result"] = {"error": "unknown_tool"}
+            history.append(attempt)
             break
 
-        else:
-            attempt["result"] = {"error": f"unknown tool: {tool}"}
+        verification = execute_verify_grounding(
+            verification_input,
+            analysis=analysis,
+            query=ctx.query,
+            topics=topics,
+            evidence_pool=evidence,
+            plan=last_plan,
+        )
+        reasons = verification.get("reasons", [])
+        verified = verification.get("verdict") == "grounded"
+        attempt["verified"] = verified
+        attempt["verification_reasons"] = reasons
+        attempt["verification"] = verification
+        if verified or tool == "retrieve_evidence":
+            selected_ids = set(verification_input["evidence_ids"])
+            evidence = [item for item in evidence if item["chunk_id"] in selected_ids]
+            history.append(attempt)
+            break
 
+        from rag_verifier import format_verifier_feedback
+
+        attempt["feedback_message"] = format_verifier_feedback(reasons, evidence)
         history.append(attempt)
 
     # Populate ctx so build_answer can consume without modification.
-    ctx.evidence = evidence if evidence else []
+    ctx.verified = verified
+    ctx.verification_reasons = reasons
+    ctx.evidence = select_supporting_evidence(analysis, evidence) if verified else []
     ctx.plan = last_plan
     # Expose react_loop history as a stage attempt so telemetry captures it.
     ctx.stage_attempts = history

@@ -200,6 +200,7 @@ def execute_retrieve_evidence(
     *,
     index: Any,
     analysis: dict[str, Any],
+    query: str | None = None,
     plan_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Thin wrapper around ``rag_retrieval.retrieve_candidates``.
@@ -213,10 +214,10 @@ def execute_retrieve_evidence(
     """
     try:
         from rag_query import make_plan as _make_plan
-        from rag_retrieval import retrieve_candidates as _retrieve
+        from rag_retrieval import apply_fusion_and_reranking, retrieve_candidates
 
-        stage = str(tool_input.get("stage", "strict"))
-        filters = dict(tool_input.get("filters") or {})
+        stage = str(tool_input.get("stage", tool_input.get("filter_stage", "strict")))
+        filters = tool_input.get("filters", tool_input.get("metadata_filters"))
         top_k = int(tool_input.get("top_k", 10))
 
         merged_kwargs: dict[str, Any] = dict(plan_kwargs or {})
@@ -229,11 +230,13 @@ def execute_retrieve_evidence(
         )
         # Override metadata_filters from tool_input when explicitly provided
         plan_dict = _make_plan(analysis, **merged_kwargs)
-        if filters:
-            plan_dict["metadata_filters"] = filters
+        if filters is not None:
+            plan_dict["metadata_filters"] = dict(filters)
 
-        candidates, retrieval_meta = _retrieve(index, analysis, plan_dict)
-        return {"chunks": candidates, "meta": retrieval_meta}
+        resolved = query or analysis.get("resolved_query", "")
+        candidates = retrieve_candidates(index, resolved, analysis, plan_dict)
+        chunks = apply_fusion_and_reranking(candidates, index, resolved, analysis, plan_dict)
+        return {"chunks": chunks, "plan": plan_dict, "meta": {"fell_back": False}}
     except Exception as exc:
         return {
             "chunks": [],
@@ -277,6 +280,7 @@ def execute_verify_grounding(
     query: str,
     topics: list[str],
     evidence_pool: list[dict[str, Any]],
+    analysis: dict[str, Any] | None = None,
     plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Thin wrapper around ``rag_verifier.verify_evidence``.
@@ -292,13 +296,11 @@ def execute_verify_grounding(
         filtered = [
             e for e in evidence_pool if str(e.get("chunk_id", "")) in evidence_ids
         ]
-        verified, reasons = _verify(
-            query=query,
-            topics=topics,
-            evidence=filtered,
-            plan=plan or {},
-        )
-        verdict = "grounded" if verified else ("partial" if reasons else "insufficient")
+        if evidence_ids - {str(item["chunk_id"]) for item in filtered}:
+            return {"verdict": "insufficient", "reasons": ["unknown_evidence_id"], "meta": {}}
+        resolved = analysis if analysis is not None else {"resolved_query": query, "topics": topics}
+        verified, reasons = _verify(resolved, filtered)
+        verdict = "grounded" if verified else "insufficient"
         return {"verdict": verdict, "reasons": reasons, "meta": {"chunk_count": len(filtered)}}
     except Exception as exc:
         return {
@@ -338,3 +340,44 @@ _EXECUTORS = {
 def is_valid_tool_name(name: str) -> bool:
     """Return True if ``name`` is a registered agent tool."""
     return name in AGENT_TOOL_NAMES
+
+
+def _valid_argument(value: Any, spec: dict[str, Any]) -> bool:
+    """Validate the field types used by this registry without coercion."""
+    kind = spec["type"]
+    if kind == "string":
+        return (
+            isinstance(value, str)
+            and bool(value.strip())
+            and ("enum" not in spec or value in spec["enum"])
+        )
+    if kind == "integer":
+        # bool is an int subclass but is not a retrieval count.
+        return type(value) is int and spec["minimum"] <= value <= spec["maximum"]
+    if kind == "object":
+        return isinstance(value, dict)
+    if kind == "array":
+        return isinstance(value, list) and all(
+            _valid_argument(item, spec["items"]) for item in value
+        )
+    return False
+
+
+def validate_tool_input(name: str, arguments: Any) -> None:
+    """Reject unregistered tools and malformed SDK inputs before dispatch.
+
+    The planner only consumes declared top-level arguments. Nested metadata
+    filters remain opaque to it, as specified in the retrieval tool schema.
+    """
+    tool = next((entry for entry in AGENT_REACT_TOOLS if entry["name"] == name), None)
+    if tool is None:
+        raise ValueError("unknown_tool")
+    schema = tool["input_schema"]
+    fields = schema["properties"]
+    if (
+        not isinstance(arguments, dict)
+        or not set(schema["required"]).issubset(arguments)
+        or bool(arguments.keys() - fields.keys())
+        or not all(_valid_argument(v, fields[k]) for k, v in arguments.items())
+    ):
+        raise ValueError("invalid_tool_arguments")

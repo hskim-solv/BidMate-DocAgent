@@ -199,7 +199,11 @@ class LLMPlanner:
             # ExternalPayloadBlocked and falls back to StaticPlanner.
             assert_external_payload_allowed(channel="planner:anthropic")
             import anthropic  # type: ignore[import-not-found]
-            from rag_agent_tools import AGENT_REACT_SYSTEM_PROMPT, AGENT_REACT_TOOLS
+            from rag_agent_tools import (
+                AGENT_REACT_SYSTEM_PROMPT,
+                AGENT_REACT_TOOLS,
+                validate_tool_input,
+            )
 
             client = anthropic.Anthropic()
             user_content = (
@@ -217,16 +221,18 @@ class LLMPlanner:
                 tool_choice={"type": "any"},
                 messages=[{"role": "user", "content": user_content}],
             )
-            # Extract the first tool_use block.
-            tool_block = next(
-                (b for b in response.content if getattr(b, "type", None) == "tool_use"),
-                None,
-            )
-            if tool_block is None:
-                raise ValueError("LLM returned no tool_use block")
+            # A plan describes exactly one complete action. Never execute a
+            # partial tool call or silently discard a second decision.
+            if getattr(response, "stop_reason", None) != "tool_use":
+                raise ValueError("incomplete_tool_response")
+            blocks = [b for b in response.content if getattr(b, "type", None) == "tool_use"]
+            if len(blocks) != 1:
+                raise ValueError("expected_one_tool_call")
+            tool_block = blocks[0]
+            validate_tool_input(tool_block.name, tool_block.input)
             next_action: dict[str, Any] = {
                 "tool": tool_block.name,
-                "args": dict(tool_block.input or {}),
+                "args": dict(tool_block.input),
             }
             latency_ms = (time.perf_counter() - t0) * 1000.0
             meta: dict[str, Any] = {
@@ -249,7 +255,8 @@ class LLMPlanner:
                 {
                     "backend": "anthropic_fallback",
                     "fell_back": True,
-                    "fallback_reason": f"{type(exc).__name__}: {exc}",
+                    # Provider errors can contain echoed request data.
+                    "fallback_reason": type(exc).__name__,
                     "latency_ms": latency_ms,
                 }
             )
