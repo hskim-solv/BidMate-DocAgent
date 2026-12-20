@@ -149,6 +149,12 @@ def generate_answer(
 ) -> tuple[dict[str, Any], str, bool]:
     claims = build_claims(analysis, evidence)
     effective_reasons = answer_verification_reasons(analysis, verification_reasons or [])
+    if analysis.get("query_type") == "comparison" and len(analysis.get("entities", [])) > 1:
+        grounded = _grounded_comparison_claims(claims, evidence)
+        if len(grounded) != len(claims):
+            claims = grounded
+            verified = False
+            effective_reasons.append("missing_comparison_citation")
     status = answer_status(analysis, claims, verified, effective_reasons)
     insufficiency = None
     if status != ANSWER_STATUS_SUPPORTED:
@@ -249,6 +255,36 @@ def build_claims(analysis: dict[str, Any], evidence: list[dict[str, Any]]) -> li
         return build_comparison_claims(analysis, evidence)
 
     return build_extract_claims(analysis, evidence)
+
+
+def _grounded_comparison_claims(
+    claims: list[dict[str, Any]], evidence: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A rendered chunk ID must identify one source, even across numeric/string IDs."""
+    sources: dict[str, dict[str, Any] | None] = {}
+    for item in evidence:
+        citation = make_citation(item)
+        key = citation["chunk_id"]
+        if not key.strip():
+            continue
+        source = {"target": item.get("agency"), "support": item.get("text"), "citations": [citation]}
+        if key in sources and sources[key] != source:
+            sources[key] = None  # Later duplicates cannot undo an ambiguity.
+        else:
+            sources[key] = source
+
+    grounded = []
+    for claim in claims:
+        citations = claim.get("citations") or []
+        if len(citations) != 1 or not isinstance(citations[0], dict):
+            continue
+        key = citations[0].get("chunk_id")
+        source = sources.get(key) if isinstance(key, str) else None
+        if source and all(claim.get(field) == value for field, value in source.items()):
+            body = source["support"]
+            if body and claim.get("claim") in (sentence_split(body) or [body]):
+                grounded.append(claim)
+    return grounded
 
 
 def build_comparison_claims(
